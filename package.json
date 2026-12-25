@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "stack:up": "docker compose up -d --build --wait",
+    "stack:up:test-hooks": "docker compose -f docker-compose.yml -f docker-compose.test-hooks.yml up -d --build --wait",
     "stack:down": "docker compose down",
     "stack:ps": "docker compose ps",
     "checkout:test": "node scripts/test-checkout.js",
