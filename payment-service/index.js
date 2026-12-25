@@ -38,6 +38,8 @@ app.get("/relay-status", (req, res) => {
 
 const handlePayment = async (req, res) => {
   const { cart, testCrashAfterDbCommit } = req.body || {};
+  // Failure-test flags from the client are ignored unless this is explicitly switched on
+  const testHooksEnabled = process.env.ENABLE_TEST_HOOKS === "true";
   // The authenticated user ID is verified and injected by the API Gateway
   const userId = req.headers["x-user-id"] || "123";
 
@@ -67,7 +69,7 @@ const handlePayment = async (req, res) => {
             userId,
             cart: cart || [],
             amount: String(amount),
-            ...(testCrashAfterDbCommit && { testCrashAfterDbCommit: true }),
+            ...(testHooksEnabled && testCrashAfterDbCommit && { testCrashAfterDbCommit: true }),
           },
           published: false,
         });
@@ -99,7 +101,7 @@ if (process.env.NODE_ENV !== "test") {
     const effectiveRetentionHours = parseInt(process.env.OUTBOX_RETENTION_HOURS || "1", 10);
     console.log(`🚀 Payment service is running on port ${PORT}`);
     console.log(
-      `[EFFECTIVE CONFIG] payment-service: PORT=${PORT}, DB_POOL_MAX=${effectivePoolMax}, RELAY_BATCH_SEND=${effectiveBatchSend}, RELAY_BUSY_PAUSE_MS=${effectiveBusyPauseMs}, OUTBOX_RETENTION_HOURS=${effectiveRetentionHours}, KAFKA_BROKERS=${process.env.KAFKA_BROKERS || "localhost:9092"}`
+      `[EFFECTIVE CONFIG] payment-service: PORT=${PORT}, DB_POOL_MAX=${effectivePoolMax}, RELAY_BATCH_SEND=${effectiveBatchSend}, RELAY_BUSY_PAUSE_MS=${effectiveBusyPauseMs}, OUTBOX_RETENTION_HOURS=${effectiveRetentionHours}, ENABLE_TEST_HOOKS=${process.env.ENABLE_TEST_HOOKS === "true"}, KAFKA_BROKERS=${process.env.KAFKA_BROKERS || "localhost:9092"}`
     );
     startOutboxWorker();
   });

@@ -56,6 +56,60 @@ describe("Payment Service Routing & Endpoints", () => {
     expect(res.text).toBe("Payment processed and event safely queued in outbox.");
   });
 
+  describe("testCrashAfterDbCommit in the request body", () => {
+    const originalEnv = {
+      DATABASE_URL: process.env.DATABASE_URL,
+      ENABLE_TEST_HOOKS: process.env.ENABLE_TEST_HOOKS,
+    };
+
+    beforeEach(() => {
+      // The outbox insert only runs with a DATABASE_URL; the db module itself is mocked above
+      process.env.DATABASE_URL = "postgresql://unit-test";
+      delete process.env.ENABLE_TEST_HOOKS;
+    });
+
+    afterEach(() => {
+      for (const [name, value] of Object.entries(originalEnv)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    });
+
+    // Sends a checkout that carries the flag and returns the event written to the outbox
+    async function checkoutWithCrashFlag() {
+      const { db } = await import("../db/index.js");
+      const insertedRows = [];
+      db.transaction.mockImplementationOnce(async (cb) =>
+        cb({ insert: () => ({ values: async (row) => { insertedRows.push(row); } }) })
+      );
+
+      const res = await request(app)
+        .post("/payment")
+        .send({ cart: [{ price: 50 }], testCrashAfterDbCommit: true });
+
+      expect(res.statusCode).toEqual(200);
+      const outboxRow = insertedRows.find((row) => row.topic === "payment-successful");
+      expect(outboxRow).toBeDefined();
+      return outboxRow.payload;
+    }
+
+    it("is not copied into the event by default", async () => {
+      const payload = await checkoutWithCrashFlag();
+      expect(payload.amount).toBe("50");
+      expect(payload).not.toHaveProperty("testCrashAfterDbCommit");
+    });
+
+    it.each(["false", "1", ""])("is not copied into the event when ENABLE_TEST_HOOKS=%j", async (value) => {
+      process.env.ENABLE_TEST_HOOKS = value;
+      expect(await checkoutWithCrashFlag()).not.toHaveProperty("testCrashAfterDbCommit");
+    });
+
+    it("is copied into the event when ENABLE_TEST_HOOKS=true", async () => {
+      process.env.ENABLE_TEST_HOOKS = "true";
+      expect(await checkoutWithCrashFlag()).toHaveProperty("testCrashAfterDbCommit", true);
+    });
+  });
+
   it("POST /payment-service is removed and returns 404", async () => {
     const res = await request(app)
       .post("/payment-service")
