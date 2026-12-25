@@ -78,8 +78,8 @@ jobs:
           echo "::add-mask::$SECRET"
           echo "JWT_SECRET=$SECRET" >> "$GITHUB_ENV"
 
-      - name: Start full stack with Docker Compose
-        run: docker compose up -d --build --wait
+      - name: Start full stack with Docker Compose (test hooks on for the crash tests)
+        run: docker compose -f docker-compose.yml -f docker-compose.test-hooks.yml up -d --build --wait
 
       - name: Poison message fallback test (eachBatch)
         run: node scripts/test-poison-batch.js

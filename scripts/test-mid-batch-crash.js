@@ -1,4 +1,5 @@
 import { execSync, execFileSync } from 'node:child_process';
+import { requireTestHooks } from './require-test-hooks.js';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -63,6 +64,8 @@ async function runMidBatchCrashTest() {
   console.log('='.repeat(75));
   console.log('🧪 Live Integration Test: Crash Mid-Batch (After DB Commit, Before Offset Commit)');
   console.log('='.repeat(75));
+
+  requireTestHooks('streammart-order');
 
   const initialLogs = execSync('docker logs streammart-order 2>&1', { encoding: 'utf8' });
   if (!initialLogs.includes('mode=eachBatch')) {
