@@ -79,6 +79,7 @@ flowchart TD
 - **Automatic Local Secret Generation**: `node scripts/start-stack.js` detects if `JWT_SECRET` is missing from the local gitignored `.env`, auto-generates a secure 32-byte hex secret (`crypto.randomBytes(32).toString('hex')`), writes it to `.env`, and logs notice.
 - **Ephemeral CI Secrets**: GitHub Actions workflow dynamically generates a unique masked 32-byte secret per run (`openssl rand -hex 32`) for both unit tests and Docker Compose resilience tests.
 - **Gated Demo Auth Endpoints**: `POST /api/auth/token` and `POST /api/auth/tokens/batch` are disabled (returning HTTP 404) unless `DEMO_AUTH=true` and `NODE_ENV !== "production"`.
+- **Gated Failure-Test Switches**: The crash tests use flags (`testCrashAfterDbCommit`, `testHoldBeforeOffsetCommit`) that stop or pause `order-service` on purpose. `payment-service` and `order-service` ignore them unless `ENABLE_TEST_HOOKS=true`. It is `false` in `docker-compose.yml`; only `docker-compose.test-hooks.yml` turns it on.
 
 ---
 
@@ -197,9 +198,15 @@ npm run test:analytic
 
 # Live Docker Compose resilience tests (requires stack running)
 node scripts/test-poison-batch.js
+node scripts/test-outbox-outage.js
+
+# The two crash tests need the failure-test switches turned on
+npm run stack:up:test-hooks
 node scripts/test-mid-batch-crash.js
 node scripts/test-order-crash-recovery.js
-node scripts/test-outbox-outage.js
+
+# Turn the switches off again
+npm run stack:up
 ```
 
 ---
@@ -212,7 +219,7 @@ The repository runs an automated two-stage pipeline on [GitHub Actions](https://
    - Generates a masked ephemeral `JWT_SECRET` (`openssl rand -hex 32`).
    - Runs `npm test` across all 5 services (`api-gateway`, `payment-service`, `order-service`, `email-service`, `analytic-service`).
 2. **`docker-resilience-tests`**:
-   - Deploys the complete containerized stack using `docker compose up -d --build --wait`.
+   - Deploys the complete containerized stack with Docker Compose, adding `docker-compose.test-hooks.yml` so the crash tests can use their switches.
    - Executes all 4 live fault-injection and crash-recovery test harnesses:
      - Poison message isolation and batch fallback (`test-poison-batch.js`)
      - Mid-batch uncommitted offset crash recovery (`test-mid-batch-crash.js`)
@@ -249,5 +256,6 @@ micro-services/
 ├── benchmarks/                  # K6 benchmarks, raw result JSONs, and latency runners
 ├── scripts/                     # Outage demo, crash recovery harnesses, and startup scripts
 ├── docker-compose.yml           # Multi-container orchestration (KRaft Kafka, Postgres 16)
+├── docker-compose.test-hooks.yml # Turns on ENABLE_TEST_HOOKS for the crash tests only
 └── .github/workflows/ci.yml     # Automated CI pipeline (unit + Docker resilience suite)
 ```
