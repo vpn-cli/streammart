@@ -48,7 +48,7 @@ flowchart TD
     Order -->|"Atomic Batch Tx: orders +\nprocessed_events + outbox"| OrdersTbl
     Order --> ProcessedTbl
     Order --> OutboxTbl
-    Order -->|"Fallback 1-by-1 after 3 retries\n(poison message only)"| DLQ
+    Order -->|"Fallback 1-by-1, DLQ after 3 tries\n(poison message only)"| DLQ
     OutboxTbl -.->|"Order Outbox Relay\nSKIP LOCKED"| T2
 
     T2 -->|"eachBatch consumer"| Email["Email Service"]
@@ -66,7 +66,7 @@ flowchart TD
 
 1. **Transactional Outbox (`outbox_events`)**: `payment-service`, `order-service`, and `email-service` write business state and outgoing events in a single PostgreSQL transaction. Background relay workers claim rows with `SELECT ... FOR UPDATE SKIP LOCKED`, publish to Kafka, and mark `published = true`, while topic-scoped pruners clean up published rows older than `OUTBOX_RETENTION_HOURS`.
 2. **Idempotent Consumers (`processed_events`)**: `order-service`, `email-service`, and `analytic-service` deduplicate incoming events on `(event_id, service_name)`. Redeliveries after a crash before Kafka offset commit skip already-processed events cleanly (zero duplicate orders).
-3. **Poison-Message Fallback in `eachBatch`**: If a batch transaction in `order-service` fails, the transaction rolls back cleanly and `order-service` falls back to processing that batch one message at a time in offset order. Valid messages still commit; after 3 retries, only the failing message is sent to `payment-successful.DLQ` and the consumer continues without getting stuck.
+3. **Poison-Message Fallback in `eachBatch`**: If a batch transaction in `order-service` fails, the transaction rolls back cleanly and `order-service` falls back to processing that batch one message at a time in offset order. Valid messages still commit. In this fallback, a failing message gets 3 tries in all (the first try plus 2 retries); then only that message is sent to `payment-successful.DLQ` and the consumer continues without getting stuck.
 4. **Split Health Checks (`payment-service`)**: `GET /health` reports process liveness (200 even during a Kafka outage so checkouts keep succeeding into PostgreSQL), while `GET /relay-status` reports Kafka relay and outbox pruner health (503 when disconnected from Kafka).
 5. **Strict Secret Hygiene & Zero-Fallback Gateway**: `api-gateway/config.js` enforces that `JWT_SECRET` is defined and at least 32 characters long at startup; missing or short secrets fail immediately with a clear error. Both token issuance (`index.js`) and token verification (`auth.middleware.js`) share this single config module without hardcoded fallback strings.
 
@@ -127,7 +127,7 @@ All numbers below come from clean, reset-database, full-drain runs with raw outp
 - **Single-laptop benchmark host**: All 7 Docker containers (PostgreSQL, Kafka, API Gateway, and 4 microservices) plus the k6 load generator ran on one laptop (Ryzen 7 6800H, 16 GB RAM, Docker Desktop WSL2). Numbers reflect relative behavior under shared CPU/disk contention, not isolated multi-node production capacity.
 - **Shared `outbox_events` table**: `payment-service`, `order-service`, and `email-service` share a single PostgreSQL database and `outbox_events` table, isolated logically by `topic`, per-topic partial indexes, and topic-scoped pruners. A full production microservice split would give each service its own database instance and outbox table.
 - **25 ms relay busy pause (`RELAY_BUSY_PAUSE_MS=25`) is an observed effect**: Early comparisons between 0 ms and 25 ms were confounded by environment drift and unforwarded env vars; no isolated event-loop lag or PostgreSQL lock-wait experiment proved 25 ms as a causal mechanism. Under verified `RELAY_BATCH_SEND=true` + `RELAY_BUSY_PAUSE_MS=25`, batched sends do not starve checkout ingress, and this setting is documented strictly as an observed working parameter.
-- **`DEMO_AUTH` token endpoint is for demos and local testing only**: `POST /api/auth/token` and `POST /api/auth/tokens/batch` on `api-gateway` mint unsigned-passwordless demo JWTs for local tests, benchmarks, and demos. They are explicitly gated off (HTTP 404) whenever `NODE_ENV=production` or `DEMO_AUTH !== "true"`, and must never be enabled in production.
+- **`DEMO_AUTH` token endpoint is for demos and local testing only**: `POST /api/auth/token` and `POST /api/auth/tokens/batch` on `api-gateway` mint demo JWTs for local tests, benchmarks, and demos. The tokens are signed with `JWT_SECRET` and expire after 24 hours, but anyone can get one without a password. They are explicitly gated off (HTTP 404) whenever `NODE_ENV=production` or `DEMO_AUTH !== "true"`, and must never be enabled in production.
 
 ---
 
