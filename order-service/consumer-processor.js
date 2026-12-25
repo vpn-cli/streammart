@@ -61,6 +61,8 @@ export async function processSingleOrderMessage({
   hasDatabaseUrl = Boolean(process.env.DATABASE_URL),
   maxRetries = 3,
   retryBaseDelayMs = 100,
+  // Test hooks (event flags and TEST_* env switches) are ignored unless this is explicitly switched on
+  testHooksEnabled = process.env.ENABLE_TEST_HOOKS === "true",
   onCrashAfterDbCommit = () => {
     console.warn("💥 [TEST HOOK]: Simulating immediate order-service crash after DB commit (before relay publish)!");
     process.exit(99);
@@ -233,7 +235,10 @@ export async function processSingleOrderMessage({
     };
   }
 
-  if (process.env.TEST_CRASH_AFTER_DB_COMMIT === "true" || data.testCrashAfterDbCommit === true) {
+  if (
+    testHooksEnabled &&
+    (process.env.TEST_CRASH_AFTER_DB_COMMIT === "true" || data.testCrashAfterDbCommit === true)
+  ) {
     onCrashAfterDbCommit();
   }
 
@@ -259,6 +264,8 @@ export async function processOrderBatch({
   hasDatabaseUrl = Boolean(process.env.DATABASE_URL),
   maxRetries = 3,
   retryBaseDelayMs = 100,
+  // Test hooks (event flags and TEST_* env switches) are ignored unless this is explicitly switched on
+  testHooksEnabled = process.env.ENABLE_TEST_HOOKS === "true",
   onCrashAfterDbCommit = () => {
     console.warn("💥 [TEST HOOK]: Simulating immediate order-service crash after DB commit (before relay publish / offset commit)!");
     process.exit(99);
@@ -423,6 +430,7 @@ export async function processOrderBatch({
         hasDatabaseUrl,
         maxRetries,
         retryBaseDelayMs,
+        testHooksEnabled,
         onCrashAfterDbCommit,
       });
 
@@ -452,7 +460,7 @@ export async function processOrderBatch({
 
   // 4. Test hooks: fire AFTER DB batch commit and BEFORE offsets are resolved/committed
   // Only trigger when newItems were actually committed in this batch (so redelivery skips cleanly)
-  if (newItems.length > 0) {
+  if (testHooksEnabled && newItems.length > 0) {
     if (
       process.env.TEST_HOLD_BEFORE_OFFSET_COMMIT === "true" ||
       newItems.some((item) => item.data?.testHoldBeforeOffsetCommit === true)
