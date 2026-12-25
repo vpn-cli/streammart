@@ -111,6 +111,7 @@ services:
       - RELAY_BATCH_SEND=${RELAY_BATCH_SEND:-true}
       - RELAY_BUSY_PAUSE_MS=${RELAY_BUSY_PAUSE_MS:-25}
       - OUTBOX_RETENTION_HOURS=${OUTBOX_RETENTION_HOURS:-1}
+      - ENABLE_TEST_HOOKS=false
       - KAFKA_BROKERS=kafka:9092
       - NODE_ENV=production
     depends_on:
@@ -143,6 +144,7 @@ services:
       - CONSUMER_MODE=${CONSUMER_MODE:-eachBatch}
       - PARTITIONS_CONSUMED_CONCURRENTLY=${PARTITIONS_CONSUMED_CONCURRENTLY:-1}
       - OUTBOX_RETENTION_HOURS=${OUTBOX_RETENTION_HOURS:-1}
+      - ENABLE_TEST_HOOKS=false
       - KAFKA_BROKERS=kafka:9092
       - NODE_ENV=production
     depends_on:

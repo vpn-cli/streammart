@@ -1,0 +1,12 @@
+# Turns on the failure-test switches (testCrashAfterDbCommit, testHoldBeforeOffsetCommit).
+# Only for scripts/test-mid-batch-crash.js, scripts/test-order-crash-recovery.js and CI:
+#   npm run stack:up:test-hooks
+# Never use this file for a real deployment: any client with a token could stop order-service.
+services:
+  payment-service:
+    environment:
+      - ENABLE_TEST_HOOKS=true
+
+  order-service:
+    environment:
+      - ENABLE_TEST_HOOKS=true

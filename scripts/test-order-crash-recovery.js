@@ -1,5 +1,6 @@
 import { execSync } from 'node:child_process';
 import path from 'node:path';
+import { requireTestHooks } from './require-test-hooks.js';
 
 const GATEWAY_URL = process.env.GATEWAY_URL || 'http://localhost:8085';
 
@@ -13,12 +14,21 @@ function queryDb(sqlQuery) {
   return output;
 }
 
+function countCrashHookLogs() {
+  // The hook logs with console.warn, so stderr must be read too
+  const logs = execSync('docker logs streammart-order 2>&1', { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  return logs.split('Simulating immediate order-service crash after DB commit').length - 1;
+}
+
 async function runCrashRecoveryTest() {
   console.log('='.repeat(75));
   console.log('🧪 StreamMart Phase C: Order-Service Crash Recovery Integration Test');
   console.log('='.repeat(75));
   console.log('Scenario: Kill order-service after DB commit but before event publish.');
   console.log('          Assert that upon restart, order-successful is emitted exactly once.\n');
+
+  requireTestHooks('streammart-payment', 'streammart-order');
+  const crashesBefore = countCrashHookLogs();
 
   // 1. Authenticate via Gateway to get valid JWT
   console.log('[Step 1] Requesting JWT from API Gateway...');
@@ -86,13 +96,10 @@ async function runCrashRecoveryTest() {
   // 4. Wait for Docker auto-restart or explicitly restart order-service
   console.log('\n[Step 4] Checking order-service crash logs...');
   await sleep(1500);
-  const orderLogs = execSync('docker logs streammart-order --tail 25', { encoding: 'utf8' });
-  if (orderLogs.includes('Simulating immediate order-service crash after DB commit')) {
-    console.log('✅ Found crash hook log in order-service:');
-    console.log('   "💥 [TEST HOOK]: Simulating immediate order-service crash after DB commit (before relay publish)!"');
-  } else {
-    console.log('ℹ️ order-service logs:\n', orderLogs);
+  if (countCrashHookLogs() === crashesBefore) {
+    throw new Error('order-service did not crash after the DB commit, so this run tested nothing.');
   }
+  console.log('✅ Confirmed: the crash hook stopped order-service after the DB commit.');
 
   console.log('\n[Step 5] Ensuring order-service is running...');
   execSync('docker restart streammart-order', { stdio: 'inherit' });

@@ -296,6 +296,7 @@ test("Order Service Consumer Processor (eachBatch & eachMessage) Suite", async (
           producer,
           tables,
           hasDatabaseUrl: true,
+          testHooksEnabled: true,
           onCrashAfterDbCommit: () => {
             crashed = true;
             throw new Error("SIMULATED_SIGKILL_AFTER_DB_COMMIT");
@@ -322,6 +323,7 @@ test("Order Service Consumer Processor (eachBatch & eachMessage) Suite", async (
       producer,
       tables,
       hasDatabaseUrl: true,
+      testHooksEnabled: true,
       onCrashAfterDbCommit: () => {
         crashHookFiredAgain = true;
       },
@@ -332,6 +334,115 @@ test("Order Service Consumer Processor (eachBatch & eachMessage) Suite", async (
     assert.equal(redeliveryResult.skippedDuplicates, 20, "All 20 redelivered messages skipped via processed_events");
     assert.equal(state.orders.length, 20, "Total orders remains exactly 20 (0 duplicates)");
     assert.equal(resolvedAfterRestart.length, 20, "All 20 offsets resolved after restart");
+  });
+
+  // Runs one flagged event through the batch path, the 1-by-1 fallback path and the single-message path,
+  // and records which test hooks fired in each.
+  async function runFlaggedEvent(flags) {
+    const fired = { batch: [], fallback: [], single: [] };
+    const producer = { async send() {} };
+    const hooks = (path) => ({
+      onCrashAfterDbCommit: () => fired[path].push("crash"),
+      onHoldBeforeOffsetCommit: async () => fired[path].push("hold"),
+    });
+    const flagged = { eventId: "flagged-evt", userId: "u-1", cart: [], ...flags };
+
+    const runBatch = async (path, messages) => {
+      const { db, tables, state } = createFakeDb();
+      const resolvedOffsets = [];
+      const result = await processOrderBatch({
+        batch: { topic: "payment-successful", partition: 0, messages },
+        resolveOffset: (o) => resolvedOffsets.push(o),
+        heartbeat: async () => {},
+        commitOffsetsIfNecessary: async () => {},
+        isRunning: () => true,
+        isStale: () => false,
+        db,
+        producer,
+        tables,
+        hasDatabaseUrl: true,
+        retryBaseDelayMs: 1,
+        ...hooks(path),
+      });
+      assert.equal(state.orders.length, 1, `${path}: the order is still created`);
+      assert.equal(resolvedOffsets.length, messages.length, `${path}: all offsets are resolved`);
+      return result;
+    };
+
+    const batchResult = await runBatch("batch", [makeMessage(0, flagged)]);
+    assert.equal(batchResult.mode, "batch");
+
+    const poison = { eventId: "poison-evt", userId: null, cart: [] };
+    const fallbackResult = await runBatch("fallback", [makeMessage(0, flagged), makeMessage(1, poison)]);
+    assert.equal(fallbackResult.mode, "fallback_single");
+
+    const { db, tables } = createFakeDb();
+    const { onCrashAfterDbCommit } = hooks("single");
+    const singleResult = await processSingleOrderMessage({
+      message: makeMessage(0, flagged),
+      db,
+      producer,
+      tables,
+      hasDatabaseUrl: true,
+      onCrashAfterDbCommit,
+    });
+    assert.equal(singleResult.status, "created");
+
+    return fired;
+  }
+
+  const HOOK_ENV_NAMES = ["ENABLE_TEST_HOOKS", "TEST_CRASH_AFTER_DB_COMMIT", "TEST_HOLD_BEFORE_OFFSET_COMMIT"];
+
+  async function withHookEnv(values, fn) {
+    const original = Object.fromEntries(HOOK_ENV_NAMES.map((name) => [name, process.env[name]]));
+    for (const name of HOOK_ENV_NAMES) delete process.env[name];
+    Object.assign(process.env, values);
+    try {
+      return await fn();
+    } finally {
+      for (const [name, value] of Object.entries(original)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+  }
+
+  const NOTHING_FIRED = { batch: [], fallback: [], single: [] };
+
+  await t.test("test hooks: flags in an event do nothing unless ENABLE_TEST_HOOKS is exactly \"true\"", async () => {
+    for (const env of [{}, { ENABLE_TEST_HOOKS: "false" }, { ENABLE_TEST_HOOKS: "1" }, { ENABLE_TEST_HOOKS: "" }]) {
+      await withHookEnv(env, async () => {
+        const label = JSON.stringify(env);
+        assert.deepEqual(await runFlaggedEvent({ testCrashAfterDbCommit: true }), NOTHING_FIRED, `crash flag, env ${label}`);
+        assert.deepEqual(await runFlaggedEvent({ testHoldBeforeOffsetCommit: true }), NOTHING_FIRED, `hold flag, env ${label}`);
+      });
+    }
+  });
+
+  await t.test("test hooks: TEST_* env switches do nothing without ENABLE_TEST_HOOKS=true", async () => {
+    await withHookEnv({ TEST_CRASH_AFTER_DB_COMMIT: "true", TEST_HOLD_BEFORE_OFFSET_COMMIT: "true" }, async () => {
+      assert.deepEqual(await runFlaggedEvent({}), NOTHING_FIRED);
+    });
+  });
+
+  await t.test("test hooks: flags and env switches work with ENABLE_TEST_HOOKS=true", async () => {
+    await withHookEnv({ ENABLE_TEST_HOOKS: "true" }, async () => {
+      assert.deepEqual(await runFlaggedEvent({}), NOTHING_FIRED, "enabled, but nothing asked for");
+      assert.deepEqual(await runFlaggedEvent({ testCrashAfterDbCommit: true }), {
+        batch: ["crash"],
+        fallback: ["crash"],
+        single: ["crash"],
+      });
+      // The hold hook exists only in the batch path
+      assert.deepEqual(await runFlaggedEvent({ testHoldBeforeOffsetCommit: true }), {
+        batch: ["hold"],
+        fallback: [],
+        single: [],
+      });
+    });
+    await withHookEnv({ ENABLE_TEST_HOOKS: "true", TEST_CRASH_AFTER_DB_COMMIT: "true" }, async () => {
+      assert.deepEqual((await runFlaggedEvent({})).batch, ["crash"]);
+    });
   });
 
   await t.test("eachMessage: unique constraint violation (23505) skips concurrent duplicate cleanly without retries or DLQ", async () => {
